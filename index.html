@@ -3997,6 +3997,10 @@
         // --- Call Backend or Fallback ---
         var resp, data, raw;
         try {
+          if (window.location.protocol === 'file:') {
+            throw new Error('NO_BACKEND');
+          }
+
           resp = await fetch('/api/generate', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -4010,7 +4014,7 @@
 
           if (!resp.ok) {
             var errJson = await resp.json().catch(function () { return {}; });
-            var errMsg = (errJson.error && errJson.error.message) ? errJson.error.message : 'HTTP ' + resp.status;
+            var errMsg = (typeof errJson.error === 'string' ? errJson.error : (errJson.error && errJson.error.message)) || 'HTTP ' + resp.status;
             throw new Error(errMsg);
           }
 
@@ -4018,15 +4022,26 @@
           raw = data.content || '';
 
         } catch (e) {
-          if (e.message === 'NO_BACKEND' || e.message.includes('fetch')) {
-            // FALLBACK: Call Groq directly if no backend (makes it work locally)
-            console.warn('Backend not found, falling back to direct API call...');
-            var FALLBACK_KEY = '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';
-            resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+          if (e.message === 'NO_BACKEND' || e.name === 'TypeError' || e.message.includes('fetch')) {
+            // FALLBACK: Call OpenRouter directly if no backend (makes it work locally)
+            console.warn('Backend not found, falling back to direct OpenRouter API call...');
+            var FALLBACK_KEY = localStorage.getItem('futurelens_openrouter_key') || '';
+            if (!FALLBACK_KEY) {
+              FALLBACK_KEY = (window.prompt('Local mode: Enter your OpenRouter API key (stored only in this browser):') || '').trim();
+              if (FALLBACK_KEY) localStorage.setItem('futurelens_openrouter_key', FALLBACK_KEY);
+            }
+            if (!FALLBACK_KEY) {
+              throw new Error('Backend /api/generate unavailable and no local OpenRouter API key provided.');
+            }
+            resp = await fetch('https://openrouter.ai/api/v1/chat/completions', {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + FALLBACK_KEY },
+              headers: {
+                'Content-Type': 'application/json',
+                'Authorization': 'Bearer ' + FALLBACK_KEY
+              },
               body: JSON.stringify({
-                model: 'llama-3.3-70b-versatile',
+                model: 'meta-llama/llama-3.3-70b-instruct:free',
+                models: ['meta-llama/llama-3.3-70b-instruct:free', 'openrouter/free'],
                 messages: [
                   { role: 'system', content: 'You are a JSON API. You ONLY output raw valid JSON. Never output markdown code fences, never add text before or after the JSON object.' },
                   { role: 'user', content: promptStr }
@@ -4037,13 +4052,14 @@
             });
 
             if (!resp.ok) {
+              if (resp.status === 401) localStorage.removeItem('futurelens_openrouter_key');
               var errJson = await resp.json().catch(function () { return {}; });
-              var errMsg = (errJson.error && errJson.error.message) ? errJson.error.message : 'HTTP ' + resp.status;
+              var errMsg = (typeof errJson.error === 'string' ? errJson.error : (errJson.error && errJson.error.message)) || 'HTTP ' + resp.status;
               throw new Error('Direct API Error: ' + errMsg);
             }
 
             data = await resp.json();
-            raw = data.choices[0].message.content || '';
+            raw = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
           } else {
             throw e;
           }

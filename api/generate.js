@@ -1,4 +1,4 @@
-export default async function handler(req, res) {
+module.exports = async function handler(req, res) {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
@@ -11,9 +11,9 @@ export default async function handler(req, res) {
     return res.status(405).json({ error: 'Method not allowed' });
   }
 
-  const KEY = process.env.GROQ_KEY || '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';
+  const KEY = process.env.OPENROUTER_API_KEY || process.env.OPENROUTER_KEY;
   if (!KEY) {
-    return res.status(500).json({ error: 'API key not configured on server' });
+    return res.status(500).json({ error: 'OPENROUTER_API_KEY is not configured on the server. Set it in Vercel Environment Variables.' });
   }
 
   const { prompt } = req.body || {};
@@ -22,14 +22,17 @@ export default async function handler(req, res) {
   }
 
   try {
-    const response = await fetch('https://api.groq.com/openai/v1/chat/completions', {
+    const response = await fetch('https://openrouter.ai/api/v1/chat/completions', {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'Authorization': 'Bearer ' + KEY
+        'Authorization': 'Bearer ' + KEY,
+        'HTTP-Referer': (req.headers && req.headers.origin) || 'https://futurelens-ai.vercel.app',
+        'X-Title': 'FutureLens AI'
       },
       body: JSON.stringify({
-        model: 'llama-3.3-70b-versatile',
+        model: 'meta-llama/llama-3.3-70b-instruct:free',
+        models: ['meta-llama/llama-3.3-70b-instruct:free', 'openrouter/free'],
         messages: [
           {
             role: 'system',
@@ -52,7 +55,7 @@ export default async function handler(req, res) {
       return res.status(response.status).json({ error: errMsg });
     }
 
-    const content = data.choices[0].message.content || '';
+    const content = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
     return res.status(200).json({ content });
 
   } catch (e) {

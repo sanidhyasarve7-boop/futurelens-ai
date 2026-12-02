@@ -4049,12 +4049,13 @@
                 model: 'meta-llama/llama-3.3-70b-instruct:free',
                 models: ['meta-llama/llama-3.3-70b-instruct:free', 'openrouter/free'],
                 provider: { sort: 'throughput' },
+                reasoning: { effort: 'low', exclude: true },
                 messages: [
                   { role: 'system', content: 'You are a JSON API. You ONLY output raw valid JSON. Never output markdown code fences, never add text before or after the JSON object.' },
                   { role: 'user', content: promptStr }
                 ],
                 temperature: 0.4,
-                max_tokens: 2400
+                max_tokens: 4096
               })
             });
 
@@ -4065,7 +4066,14 @@
             }
 
             data = await resp.json();
-            raw = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
+            var fbMsg = data.choices && data.choices[0] && data.choices[0].message;
+            raw = (fbMsg && typeof fbMsg.content === 'string' ? fbMsg.content : '') || '';
+            if (!raw.trim() && fbMsg) {
+              var fbReasoning = fbMsg.reasoning || fbMsg.reasoning_content || '';
+              if (typeof fbReasoning === 'string' && fbReasoning.indexOf('"overview"') !== -1 && fbReasoning.indexOf('{') !== -1) {
+                raw = fbReasoning;
+              }
+            }
           } else {
             throw e;
           }

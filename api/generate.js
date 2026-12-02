@@ -1,9 +1,46 @@
 const OPENROUTER_URL = 'https://openrouter.ai/api/v1/chat/completions';
 const SYSTEM_PROMPT = 'You are a JSON API. You ONLY output raw valid JSON. Never output markdown code fences, never add text before or after the JSON object. Your entire response must start with { and end with }.';
 
-async function callOpenRouter({ key, model, prompt, origin, timeoutMs }) {
+function extractContent(data) {
+  const choice = data && data.choices && data.choices[0];
+  const msg = choice && choice.message;
+  if (!msg) return { content: '', finishReason: choice && choice.finish_reason };
+
+  let content = '';
+  if (typeof msg.content === 'string') {
+    content = msg.content;
+  } else if (Array.isArray(msg.content)) {
+    content = msg.content.map(part => (part && typeof part.text === 'string' ? part.text : '')).join('');
+  }
+
+  // Last-resort: some models emit JSON inside reasoning if they fail to close thinking
+  if (!content.trim()) {
+    const reasoningText = msg.reasoning || msg.reasoning_content || '';
+    if (typeof reasoningText === 'string' && reasoningText.includes('"overview"') && reasoningText.includes('{')) {
+      content = reasoningText;
+    }
+  }
+
+  return { content, finishReason: choice && choice.finish_reason };
+}
+
+async function callOpenRouter({ key, model, prompt, origin, timeoutMs, useReasoningHint }) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+  const payload = {
+    model,
+    provider: { sort: 'throughput' },
+    messages: [
+      { role: 'system', content: SYSTEM_PROMPT },
+      { role: 'user', content: prompt }
+    ],
+    temperature: 0.4,
+    max_tokens: 4096
+  };
+  if (useReasoningHint) {
+    payload.reasoning = { effort: 'low', exclude: true };
+  }
 
   try {
     const response = await fetch(OPENROUTER_URL, {
@@ -15,16 +52,7 @@ async function callOpenRouter({ key, model, prompt, origin, timeoutMs }) {
         'HTTP-Referer': origin || 'https://futurelens-ai.vercel.app',
         'X-Title': 'FutureLens AI'
       },
-      body: JSON.stringify({
-        model,
-        provider: { sort: 'throughput' },
-        messages: [
-          { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: prompt }
-        ],
-        temperature: 0.4,
-        max_tokens: 2400
-      })
+      body: JSON.stringify(payload)
     });
 
     const data = await response.json().catch(() => ({}));
@@ -37,9 +65,10 @@ async function callOpenRouter({ key, model, prompt, origin, timeoutMs }) {
       throw err;
     }
 
-    const content = (data.choices && data.choices[0] && data.choices[0].message && data.choices[0].message.content) || '';
+    const { content, finishReason } = extractContent(data);
     if (!content.trim()) {
-      const err = new Error('AI returned an empty response.');
+      const usedModel = data.model || model;
+      const err = new Error(`AI returned an empty response (model: ${usedModel}, finish_reason: ${finishReason || 'unknown'}).`);
       err.status = 502;
       throw err;
     }
@@ -85,8 +114,9 @@ module.exports = async function handler(req, res) {
 
   const origin = req.headers && req.headers.origin;
   const attempts = [
-    { model: 'meta-llama/llama-3.3-70b-instruct:free', timeoutMs: 22000 },
-    { model: 'openrouter/free', timeoutMs: 28000 }
+    { model: 'meta-llama/llama-3.3-70b-instruct:free', timeoutMs: 18000, useReasoningHint: false },
+    { model: 'openrouter/free', timeoutMs: 18000, useReasoningHint: true },
+    { model: 'openrouter/free', timeoutMs: 18000, useReasoningHint: false }
   ];
 
   let lastErr = null;
@@ -97,7 +127,8 @@ module.exports = async function handler(req, res) {
         model: attempt.model,
         prompt,
         origin,
-        timeoutMs: attempt.timeoutMs
+        timeoutMs: attempt.timeoutMs,
+        useReasoningHint: attempt.useReasoningHint
       });
       return res.status(200).json({ content });
     } catch (e) {

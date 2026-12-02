@@ -3628,8 +3628,9 @@
         var isFree = r.free === true || r.free === 'true' || r.free === 'yes' || r.free === 'free';
         var fClass = isFree ? 'yes' : 'no';
         var fText = isFree ? 'FREE' : 'PAID';
-        var url = r.url || r.link || '#';
-        html += '<a class="res-card" href="' + url + '" target="_blank" rel="noopener"><div class="res-top"><span class="res-type ' + tClass + '">' + esc(type) + '</span><span class="res-free ' + fClass + '">' + fText + '</span></div><div class="res-title">' + esc(r.title || 'Resource') + '</div><div class="res-desc">' + esc(r.desc || r.description || '') + '</div><div class="res-dur">⏱ ' + esc(r.duration || 'Self-paced') + '</div></a>';
+        var url = String(r.url || r.link || '').trim();
+        if (!/^https?:\/\//i.test(url)) url = '#';
+        html += '<a class="res-card" href="' + esc(url) + '" target="_blank" rel="noopener noreferrer"><div class="res-top"><span class="res-type ' + tClass + '">' + esc(type) + '</span><span class="res-free ' + fClass + '">' + fText + '</span></div><div class="res-title">' + esc(r.title || 'Resource') + '</div><div class="res-desc">' + esc(r.desc || r.description || '') + '</div><div class="res-dur">⏱ ' + esc(r.duration || 'Self-paced') + '</div></a>';
       });
       document.getElementById('r-resources').innerHTML = html;
     }
@@ -3654,15 +3655,19 @@
     function md(t) {
       if (!t) return '';
       t = t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-        .replace(/^## (.+)$/gm, '</p><h2>$1</h2><p>')
-        .replace(/^### (.+)$/gm, '</p><h3>$1</h3><p>')
+        .replace(/\r\n/g, '\n')
+        .replace(/^## (.+)$/gm, '\n\n<h2>$1</h2>\n\n')
+        .replace(/^### (.+)$/gm, '\n\n<h3>$1</h3>\n\n')
         .replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>')
         .replace(/\*(.+?)\*/g, '<em>$1</em>')
-        .replace(/^[-•] (.+)$/gm, '<li>$1</li>')
-        .replace(/\n/g, ' ');
-      t = '<p>' + t + '</p>';
-      t = t.replace(/<p>\s*<\/p>/g, '').replace(/<p>\s*(<[h][23])/g, '$1').replace(/(<\/[h][23]>)\s*<\/p>/g, '$1');
-      t = t.replace(/(<li>.*?<\/li>)/g, '<ul>$1</ul>');
+        .replace(/^[-•] (.+)$/gm, '<li>$1</li>');
+      t = t.split(/\n{2,}/).map(function (block) {
+        block = block.trim();
+        if (!block) return '';
+        if (/^<h[23]>/.test(block)) return block;
+        if (block.indexOf('<li>') !== -1) return '<ul>' + block.replace(/\n/g, '') + '</ul>';
+        return '<p>' + block.replace(/\n/g, ' ') + '</p>';
+      }).join('');
       return t;
     }
 
@@ -3682,6 +3687,7 @@
     var loaderTips = ['Processing with Amazon Nova on Bedrock...', 'Analyzing skill gaps & career paths...', 'Building your personalized timeline...', 'Almost there — crafting your 30-day plan...', 'Final touches on your roadmap...'];
     var _tipIdx = 0;
     function startSteps() {
+      stopSteps();
       var ids = ['ls0', 'ls1', 'ls2', 'ls3', 'ls4'];
       ids.forEach(function (id) { document.getElementById(id).className = 'lstep' });
       document.getElementById('ls0').className = 'lstep active';
@@ -3880,14 +3886,7 @@
         });
       });
 
-      // ---- PANEL CARDS ----
-      gsap.utils.toArray('.panel-card').forEach(function (card) {
-        gsap.set(card, { y: 30, opacity: 0 });
-        gsap.to(card, {
-          y: 0, opacity: 1, duration: .7, ease: 'power3.out',
-          scrollTrigger: { trigger: card, start: 'top 88%', once: true }
-        });
-      });
+      // ---- PANEL CARDS — animated by CSS .panel.on (not ScrollTrigger, since panels start hidden) ----
 
       // ---- TIMELINE ITEMS — animated by buildTimeline() after API response ----
       // (no ScrollTrigger here — .tl-item doesn't exist at page load)
@@ -3954,7 +3953,6 @@
       var btn = document.getElementById('gen-btn');
       btn.disabled = true;
       document.getElementById('result-wrap').classList.remove('on');
-      document.getElementById('result-wrap').style.display = 'none';
       document.getElementById('loader-wrap').classList.add('on');
       document.getElementById('res-name').textContent = name.split(' ')[0];
 
@@ -4071,7 +4069,6 @@
       } catch (e) {
         stopSteps();
         document.getElementById('loader-wrap').classList.remove('on');
-        document.getElementById('result-wrap').style.display = 'block';
         document.getElementById('result-wrap').classList.add('on');
         showError(e.message);
         btn.disabled = false;
@@ -4085,6 +4082,8 @@
 
         // --- Robust JSON extraction ---
         var clean = raw.trim();
+        // Strip thinking blocks if a reasoning model was selected by the router
+        clean = clean.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
         // Strip markdown fences if present
         clean = clean.replace(/^```json\s*/i, '').replace(/^```\s*/, '').replace(/\s*```$/, '').trim();
         // Find outermost { }
@@ -4159,7 +4158,6 @@
         // --- Show results ---
         stopSteps();
         document.getElementById('loader-wrap').classList.remove('on');
-        document.getElementById('result-wrap').style.display = 'block';
         document.getElementById('result-wrap').classList.add('on');
         btn.disabled = false;
 
@@ -4171,7 +4169,6 @@
       } catch (e) {
         stopSteps();
         document.getElementById('loader-wrap').classList.remove('on');
-        document.getElementById('result-wrap').style.display = 'block';
         document.getElementById('result-wrap').classList.add('on');
         showError(e.message);
         btn.disabled = false;

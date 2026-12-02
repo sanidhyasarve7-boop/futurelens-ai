@@ -16,7 +16,11 @@ module.exports = async function handler(req, res) {
     return res.status(500).json({ error: 'OPENROUTER_API_KEY is not configured on the server. Set it in Vercel Environment Variables.' });
   }
 
-  const { prompt } = req.body || {};
+  let body = req.body || {};
+  if (typeof body === 'string') {
+    try { body = JSON.parse(body); } catch { body = {}; }
+  }
+  const { prompt } = body;
   if (!prompt) {
     return res.status(400).json({ error: 'No prompt provided' });
   }
@@ -48,10 +52,12 @@ module.exports = async function handler(req, res) {
       })
     });
 
-    const data = await response.json();
+    const data = await response.json().catch(() => ({}));
 
     if (!response.ok) {
-      const errMsg = (data.error && data.error.message) ? data.error.message : 'HTTP ' + response.status;
+      const rawDetail = data.error && data.error.metadata && data.error.metadata.raw;
+      const baseMsg = (data.error && data.error.message) ? data.error.message : 'HTTP ' + response.status;
+      const errMsg = rawDetail ? `${baseMsg}: ${rawDetail}` : baseMsg;
       return res.status(response.status).json({ error: errMsg });
     }
 
